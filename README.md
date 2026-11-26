@@ -1,101 +1,51 @@
 # Chronodox
 
-Chronodox is a browser-based, turn-driven strategy game about agents fighting across three linked timelines. It combines a React/TypeScript client, a custom rules engine, hidden-information mechanics, timeline traversal, paradox resolution, AI self-play, and retrainable hybrid policy artifacts.
+Chronodox is a two-sided strategy game about spies operating across the Past, Present, and Future. Capture cities to earn intel, hide your agents' positions, and use shared nodes to travel between timelines. To win, eliminate every enemy agent that originated in the Past, including any copies they sent forward.
 
-The original idea came from playing the iOS app Two Spies, then expanding that spy-strategy foundation with paradox mechanics and layered timelines.
+[Play Chronodox in your browser](https://cat-readme-txt.github.io/Chronodox/) · [Read the player guide](docs/player-guide.md)
 
-The live game uses the checked-in AI artifacts in `src/data/`:
+## Pick a mode
 
-- `src/data/hybridPolicyArtifact.easy.json`
-- `src/data/hybridPolicyArtifact.normal.json`
-- `src/data/hybridPolicyArtifact.hard.json`
+| What you want to play | What to choose |
+| --- | --- |
+| Learn the rules on the board | **Start Guided Tutorial** on the home screen. |
+| Play solo | **VS AI**, choose **Easy**, **Normal**, or **Hard**, then select **Deploy VS AI**. |
+| Share a screen with a friend | **Local 2P** → **Play in Person**. Hand over the device between turns. |
+| Play a friend on another device | Open the same Chronodox host on both devices. Use **Local 2P** → **Host Private Room** or **Join Room** with the six-character code. |
+| Find an opponent | On a Chronodox host, open **Local 2P** → **Online Queue**. The queue pairs players on that host with matching turn-clock settings. |
 
-The large `training-data/` folder is intentionally ignored. It is useful for retraining models, but it is not required to run the current game or use the current AI behavior.
+The browser link supports the tutorial, solo matches, and same-device play. The queue and private rooms need the bundled server. [Run a multiplayer host](#run-from-source).
 
-## Features
+## Your first turn
 
-- Three linked timelines: past, present, and future
-- Shared traversal nodes between timelines
-- Hidden enemy positions with reveal and uncertainty tracking
-- Intel economy and special operations
-- Timeline occupation bonuses and collapse rules
-- Paradox destruction when temporal duplicates collide
-- Local play, VS AI play, and lightweight LAN/online room hosting
-- Browser and Node self-play pipelines for AI training data
-- Hybrid AI policy artifacts split by difficulty preset
+1. Select one of your agents by clicking its city. Click a highlighted connected city to **Move**. You can also select agents from **Roster**.
+2. Use **Control** to claim the city for recurring intel. Taking control exposes your agent. **Move** or **Wait** can restore cover.
+3. Switch between your three starting agents as you play. Each has three actions to spend, and each timeline has its own intel supply. Use **Locate** to reveal enemies in the acting agent's timeline, then use **Strike** when you reach the same city.
+4. Select **Pass** and confirm to spend your unused actions as **Wait**, or use them all to hand over the turn. Player 1 (blue) goes first each round, followed by Player 2 (red).
 
-## Quick Start
+Standing on a shared node lets you spend 20 intel to **Traverse**. Going forward leaves the original in place and creates a copy in the destination timeline. Going backward moves the agent that took the action. If two of your agents from the same origin timeline meet in the same city, the paradox destroys that city, its routes, and everyone there.
 
-Requirements:
+Keep a timeline under your control through the opponent's turn to gain 20 intel and an extra action for each agent there. Use the **Shop** to protect an agent with Deep Cover, hide your intel purchases, or upgrade your strikes to hit across shared nodes. [Full action list and prices](docs/player-guide.md#actions-and-intel-costs).
 
-- Node.js 20.19.x or Node.js 22.12+
-- npm
+## Run from source
 
-Install dependencies:
+Install Node.js 22.12 or later and npm. An existing Node.js 20 install also works from 20.19 onward in the 20.x series. [Node.js downloads](https://nodejs.org/en/download).
 
-```bash
-npm install
-```
+Clone the repository and run these commands from its root.
 
-Run the development server:
-
-```bash
+```sh
+git clone https://github.com/cat-readme-txt/Chronodox.git
+cd Chronodox
+npm ci
 npm run dev
 ```
 
-Build a production bundle:
+Open the URL printed in the terminal. For play across devices, run `npm run host` in place of `npm run dev`. On the host machine, open `http://localhost:4173` or the address shown in the terminal. The other player opens the host's printed network address on the same local network. [Multiplayer setup and lobby rules](docs/player-guide.md#play-on-two-devices).
 
-```bash
-npm run build
-```
+## More about the game
 
-Preview the production bundle locally:
+- [Player guide](docs/player-guide.md) covers the board, actions and prices, victory and paradox rules, intel and rewards, cover, multiplayer, settings, and terminal commands.
+- [How Chronodox works](docs/technical-overview.md) explains map generation, the rules engine, matchmaking, and how to build or publish the game.
+- [How the computer opponent learns](docs/ai-training.md) explains the three difficulty presets and how to generate self-play data or retrain the AI. The game ships with the learned weights it needs.
 
-```bash
-npm run preview
-```
-
-Run the build behind the bundled Node host:
-
-```bash
-npm run host
-```
-
-## GitHub Publishing
-
-The repository is set up to publish source code, not generated build folders. After pushing to GitHub:
-
-- CI runs `npm ci`, `npm audit`, and all build scripts on pushes and pull requests.
-- The GitHub Pages workflow builds `dist/` from source and uploads it as a Pages artifact on pushes to `main` or when run manually.
-- To host the game directly from GitHub, enable GitHub Pages for the repository and select GitHub Actions as the Pages source. The next push, or a manual run of `Deploy GitHub Pages`, will publish the built app.
-
-Do not use `Deploy from a branch` with `/ (root)` for this app. That serves the Vite source `index.html`, which points at TypeScript source files instead of the compiled production bundle and will render as a blank page in the browser.
-
-Users do not need `training-data/` to play the current game. If there is no hosted Pages deployment, they will need to clone or download the repository and run the local setup commands above. With Pages enabled, they can play the built static app in the browser without cloning the source.
-
-## AI And Training
-
-The game can be played without the raw training corpus. The current AI scoring reads the versioned policy artifacts in `src/data/`.
-
-To generate new self-play data:
-
-```bash
-npm run selfplay -- --matches 1000 --difficulty hard --out training-data --prefix run
-```
-
-To retrain the difficulty-specific policy artifacts from local training files:
-
-```bash
-npm run hybrid:train -- --input training-data
-```
-
-Generated training corpora can be very large, so `training-data/` is excluded from Git by default. If you want to publish sample training data, add a small curated sample under a separate tracked path or use Git LFS intentionally.
-
-## Documentation
-
-- [Technical overview](docs/technical-overview.md)
-- [AI training guide](docs/ai-training.md)
-
-## Repository Notes
-
-This repository tracks source code, public assets, documentation, lockfiles, and trained AI artifacts. It does not track installed dependencies, production build output, local self-play bundles, OS metadata, environment files, or raw training corpora.
+Chronodox began with the idea of adding time travel and paradoxes to a spy strategy game after playing *Two Spies* on iOS. The source code is available under the [MIT License](LICENSE).

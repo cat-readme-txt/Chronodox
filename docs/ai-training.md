@@ -1,206 +1,104 @@
-# Chronodox AI Training
+# How the Chronodox AI learns
 
-Chronodox now records compact training data from completed matches in browser storage.
+In **VS AI**, the computer uses hand-written rules to rate possible moves, then adjusts those ratings using a small model trained on recorded matches. **Self-play** means letting the computer play both sides of many matches to produce those recordings. Chronodox comes with the trained weights, so you can play without downloading the recordings or running training yourself.
 
-## AI Difficulty Presets
+[Player guide](player-guide.md) · [Technical overview](technical-overview.md) · [Back to the README](../README.md)
 
-Chronodox uses three named presets across live VS AI matches, self-play, and hybrid-policy training:
+## How the computer chooses a move
 
-- `easy`: more forgiving, more random, and more likely to spend actions less efficiently
-- `normal`: the default preset for general play and mixed self-play batches
-- `hard`: tighter action ordering, stronger strategic weighting, and less hesitation
+1. List possible actions for agents with actions left. The computer considers the map, nearby enemies, city ownership, rewards, and operations it can afford.
+2. Assign each action a rule-based score. A strike with a target is worth more than waiting. Capturing a city or reaching a shared node can also score well.
+3. Add a learned adjustment. The model multiplies 59 numerical features by their learned weights and adds them up. Features cover information such as where the acting agent started, control of the destination, nearby allies and enemies, visible and hidden enemies, and paradox risk. The preset and the model file determine how much the learned score matters.
+4. Rank and choose an action with the preset's amount of randomness. The computer scores the board again after each move.
 
-In the live client, choose the preset from the `VS AI` deployment panel before starting a new solo match.
+| Difficulty | How it plays |
+| --- | --- |
+| **Easy** | Samples among up to six candidates at a time, weights the learned score and intel operations less strongly, and is more willing to wait. |
+| **Normal** | The default. Samples among up to two candidates at a time and uses the standard weights. |
+| **Hard** | Takes the top-ranked candidate with a small amount of ranking noise. Favors strategic operations and relies more on the learned score. |
 
-In saved training data, each recorded match keeps its `aiDifficulty`, and the runtime now loads a separate learned artifact for each preset:
+Each preset loads its own file. The checked-in files have the same learned coefficients copied from a shared model. Difficulty already changes the rules-based weights, sampling, and the influence of those coefficients. Training on recordings for the three presets can produce separate coefficients. The AI uses exact enemy positions alongside visibility indicators. [Artifact files](../src/data/), [scoring code](../src/engine/actionResolver.ts), [difficulty profiles](../src/engine/aiDifficulty.ts), and [learned model](../src/engine/hybridPolicy.ts).
 
-- `src/data/hybridPolicyArtifact.easy.json`
-- `src/data/hybridPolicyArtifact.normal.json`
-- `src/data/hybridPolicyArtifact.hard.json`
+Wait adds a fixed amount to its starting score. Movement, control, strikes, and traversal use the field action multiplier, and intel operations use their own. The learned multiplier applies on top of the artifact's blend value. When sampling several candidates, each step down the ranking multiplies the candidate's sampling weight by the decay factor.
 
-That means the selected difficulty now changes both:
+| Adjustment | Easy | Normal | Hard |
+| --- | ---: | ---: | ---: |
+| Field action multiplier | 0.94 | 1 | 1.04 |
+| Intel operation multiplier | 0.80 | 1 | 1.12 |
+| Wait adjustment | +8 | 0 | −1.5 |
+| Learned score multiplier | 0.40 | 1 | 1.18 |
+| Ranking noise scale | 4.5 | 0.75 | 0.15 |
+| Candidate sampling window | 6 | 2 | 1 |
+| Sampling weight decay | 0.72 | 0.18 | 0.01 |
 
-- the runtime scoring profile
-- the learned artifact file used in-game
+## What gets recorded
 
-The checked-in `easy`, `normal`, and `hard` artifacts are currently bootstrapped from the last shared model so the game stays stable immediately. They become truly different once you retrain them separately.
+Each recording contains the matchup, difficulty if applicable, winner, round count, and actions. Each action has the player, round, acting agent, action type, and any destination city or timeline. It also records a snapshot organized around the acting side, including both sides' intel and agent positions, cover and reveal information, city ownership, routes, shared nodes, destroyed cities, and rewards.
 
-## What Gets Recorded
+At the end of the match, every action in that recording receives the outcome for its acting side. A win is **+1**, a loss is **−1**, and a recorded draw is **0**. Self-play runs that reach the round limit contribute draw labels. Many different actions can receive the same score because the label measures the eventual match outcome.
 
-Each action example stores:
+Self-play uses the same actions, cover rules, and round income as regular play. It runs without a clock and skips timeline occupation bonuses. The summary averages the final round counter. When a match hits its round limit, the loop moves that counter to the next round before exiting, so an average can read one higher than the cap.
 
-- acting player
-- round number
-- action type
-- acting agent id
-- optional target city and target period
-- a compact game-state snapshot from the acting player's perspective
-- final reward after the match ends
+The trainer uses recorded actions from the requested difficulty. It skips recordings marked **tainted**, including those that used the game's `sudo` or `su` tools. Human-versus-human recordings have no AI difficulty and fall outside the current preset training filter. [Recording format and storage](../src/engine/aiTraining.ts).
 
-The stored state snapshot includes:
+## Record matches in the browser
 
-- both intel pools
-- player and opponent agent summaries
-- controlled-city counts
-- destroyed-city count
-- rewards currently in play
-- city control, route links, node membership, and reward occupancy for richer hybrid features
-- current reveal/uncertainty information for opponent tracking
+Open **Settings** in the game, turn on **Terminal Mode**, and enter these commands in the game console.
 
-## How To Build A Learning Agent
+| Command | What it does |
+| --- | --- |
+| `selfplay run 10 hard` | Simulates 10 computer-versus-computer matches and saves the recordings to the browser's archive. With no count it runs 10 matches, up to a maximum of 200 per batch, at up to 40 rounds per match. With no preset it uses the current match setting. |
+| `selfplay status` | Shows the last batch, difficulty, wins, draws, average round count, and whether it was saved. |
+| `training status` | Shows how many matches and action examples the browser has stored. |
+| `training audit` | Shows clean and tainted totals and any taint reasons for the current recording. |
+| `training export` | Downloads `chronodox-training-*.json` with all recorded matches and `chronodox-training-clean-*.json` with only clean matches. |
+| `training clear` | Empties the saved browser archive. Export first if you want to keep the recordings. |
 
-1. Generate training data with browser self-play or disk self-play.
-2. Train one or more difficulty-specific hybrid artifacts from saved match files.
-3. Reload the app so the updated artifacts are used by the in-game AI.
+Use `selfplay-run`, `selfplay-status`, `training-status`, `training-audit`, or `training-export` as aliases. The archive lives in local storage for the browser profile and game address you are using. The game can show a storage warning on the outcome screen if usage is high or a recording fails to save. For bigger batches, run the simulator from a system terminal so it can write straight to disk. [Open Terminal Mode](player-guide.md#terminal-commands).
 
-## Reward Scheme
+## Generate matches from a system terminal
 
-The current recorder assigns:
+Install the project dependencies with `npm ci`, then run self-play from the repository root. Both sides use the chosen preset on the randomized map. The runner prints progress, an estimated completion time, the final win and draw counts, and the output file paths.
 
-- `+1` if the acting player eventually wins
-- `0` for a draw
-- `-1` if the acting player eventually loses
-
-This is intentionally simple and works as a starting point for supervised learning or reinforcement learning fine-tuning.
-
-## Useful Next Steps
-
-- add legal-action masks so the model only scores valid actions
-- add richer spatial features for routes and node links
-- record hidden-information beliefs separately from exact state
-- run offline evaluation against the current heuristic AI
-
-## VS Code Self-Play
-
-For larger batches, use the Node runner from the project root:
-
-```bash
+```sh
 npm run selfplay -- --matches 1000 --difficulty hard --out training-data --prefix run
 ```
 
-This writes both:
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--matches` or `-m` | `100` | Number of matches to simulate. |
+| `--max-rounds` | `40` | Stop each match after this many rounds if it has no winner. |
+| `--difficulty` or `-d` | `normal` | Use `easy`, `normal`, or `hard` for both sides. |
+| `--out` or `-o` | `training-data` | Write the batch to this directory. |
+| `--prefix` | `selfplay` | Prefix its filenames. Filenames also include the difficulty, timestamp, and match count. |
 
-- a full `.json` batch file
-- a `.jsonl` file with one completed match per line
+Each run writes two versions of the same batch. The `.json` file has a batch summary and a list of matches. The `.jsonl` file has one match per line. When preparing trainer input, use **one version per run**. If you train on a directory containing both versions, the trainer reads both and counts every example from that batch twice. Use the clean export alone when adding a browser archive to your training files. `training-data/` is ignored by Git. [Simulator](../scripts/selfplay.ts).
 
-Those files are written to disk, not browser storage, so they avoid `localStorage` limits.
+## Train new weights
 
-Notes:
+Pass one file or a directory to the trainer. It reads JSON or JSON Lines. A directory scan reads JSON and JSON Lines files immediately inside the directory. For batches stored in separate subdirectories, train each preset from its subdirectory or collect the files you want into a shared input folder.
 
-- `--difficulty` accepts `easy`, `normal`, or `hard`
-- the difficulty is included in the saved match metadata and in the generated filename
-- if you omit `--difficulty`, the runner defaults to `normal`
+To train a single preset into a separate file, replace `path/to/batch.jsonl` with the path printed by the simulator.
 
-## Hybrid Retraining
+```sh
+npm run hybrid:train -- --input path/to/batch.jsonl --difficulty hard --output /tmp/chronodox-hard.json
+```
 
-Train all three difficulty artifacts from saved match files:
+To update all three checked-in artifact paths, put clean, labeled data for each difficulty in the input directory and run the trainer without `--output`.
 
-```bash
+```sh
 npm run hybrid:train -- --input training-data
 ```
 
-This command:
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--input` or `-i` | `training-data` | Match file or directory to read. |
+| `--difficulty` or `-d` | `all` | Train `easy`, `normal`, `hard`, or all three. Every requested preset needs usable, clean examples. |
+| `--output` or `-o` | `src/data/hybridPolicyArtifact.<difficulty>.json` | Output path for a single preset. The trainer writes to the three preset paths when training `all`. |
+| `--epochs` | `8` | Number of passes over the examples. |
+| `--lr` | `0.08` | Learning rate for each weight update. |
+| `--blend` | `12` | Multiplier saved in the artifact for combining the learned score with the baseline. |
 
-- reads all `.json` and `.jsonl` matches under `training-data`
-- groups examples by recorded `aiDifficulty`
-- writes fresh artifacts to:
-  - `src/data/hybridPolicyArtifact.easy.json`
-  - `src/data/hybridPolicyArtifact.normal.json`
-  - `src/data/hybridPolicyArtifact.hard.json`
+The model is fitted with repeated gradient updates to reduce squared error against the outcome labels. The artifact records the difficulty, feature names, weights, number of examples, training time, and mean squared error on the same examples used to fit it. That error measures fit to the training data. Match strength needs a separate evaluation, such as playing a fixed set of matches against the previous artifact.
 
-Train one difficulty only:
-
-```bash
-npm run hybrid:train -- --input training-data --difficulty hard
-```
-
-Optional knobs:
-
-```bash
-npm run hybrid:train -- --input training-data --epochs 12 --lr 0.05 --blend 14
-npm run hybrid:train -- --input training-data --difficulty easy --output /tmp/hybridPolicyArtifact.easy.json
-```
-
-Notes:
-
-- `hybrid:train` now defaults to `--difficulty all`
-- `--difficulty` accepts `easy`, `normal`, `hard`, or `all`
-- when you train `all`, do not pass `--output`; the script writes the three default artifact files together
-- when you train a single difficulty, `--output` is optional and defaults to that difficulty's checked-in artifact path
-- if any requested difficulty has no clean examples in the dataset, training fails so you do not silently ship a stale file
-
-## Using `training export`
-
-The in-game terminal command `training export` downloads two browser-side files:
-
-- `chronodox-training-*.json`: full dataset, including tainted matches
-- `chronodox-training-clean-*.json`: clean dataset only
-
-Recommended handling:
-
-1. keep the clean export as the default file for retraining
-2. move the downloaded `.json` file into your project `training-data/` folder
-3. you can mix browser-exported `.json` files with Node self-play `.json` and `.jsonl` files in the same folder
-4. retrain from that folder with `npm run hybrid:train -- --input training-data`
-5. if you want one preset only, add `--difficulty easy`, `--difficulty normal`, or `--difficulty hard`
-
-Use the full export mainly for auditing or debugging. Use the clean export for model training unless you intentionally want to inspect tainted matches.
-
-## Managing Browser Storage
-
-Browser-side training data lives in local storage, so it is finite.
-
-- after a completed match, the game now warns on the mission-end screen if storage is getting tight or a save failed
-- `training clear` wipes the saved browser-side training archive so new completed matches can be stored again
-- `training export` should be run before `training clear` if you want to keep the accumulated matches
-
-## Reloading The New Artifact
-
-The in-game hybrid AI now reads one artifact per difficulty:
-
-- `src/data/hybridPolicyArtifact.easy.json`
-- `src/data/hybridPolicyArtifact.normal.json`
-- `src/data/hybridPolicyArtifact.hard.json`
-
-After retraining:
-
-1. keep each generated artifact in its matching path
-2. restart `npm run dev` if your dev server is already running, or reload after rebuild
-3. the AI will then use the heuristic generator plus the learned bonus from the artifact that matches the selected difficulty
-
-Older artifacts still load safely after feature-set upgrades, but any newly added features score as
-`0` until you retrain and regenerate that artifact.
-
-## How Much Data Is Good
-
-Practical starting points:
-
-- `200-500` matches: enough to verify the pipeline works
-- `1,000-3,000` matches: a reasonable first hybrid model
-- `5,000+` matches: much better signal for stable improvements
-
-If match quality is noisy, more data helps more than aggressive hyperparameter tuning.
-
-## Quick Reference
-
-Live match difficulty:
-
-- start a new `VS AI` match
-- pick `easy`, `normal`, or `hard` in the deployment panel
-
-Browser self-play difficulty:
-
-- terminal: `selfplay run 50 hard`
-- terminal: `selfplay status`
-
-Node self-play difficulty:
-
-- `npm run selfplay -- --matches 500 --difficulty hard --out training-data/hard --prefix hard`
-
-Hybrid training for all presets:
-
-- `npm run hybrid:train -- --input training-data`
-
-Hybrid training for one preset:
-
-- `npm run hybrid:train -- --input training-data --difficulty hard`
+To use a newly trained file, place it at that preset's path and restart the development server or rebuild the app. The loader matches weights by feature name, so added features have zero weight in older artifacts until those artifacts are retrained. [Easy weights](../src/data/hybridPolicyArtifact.easy.json), [Normal weights](../src/data/hybridPolicyArtifact.normal.json), [Hard weights](../src/data/hybridPolicyArtifact.hard.json), and [trainer](../scripts/train-hybrid.ts).
